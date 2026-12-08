@@ -21,17 +21,23 @@ echo "Thread allocation - ARIA2C: $ARIA2C_CONNECTIONS, PARALLEL: $PARALLEL_JOBS,
 
 export PARALLEL="-j$PARALLEL_JOBS"
 
-HOST_ARCH=$(uname -m)
-case "$HOST_ARCH" in
-    aarch64|arm64)
-        OTA_EXTRACTOR="$ORIGINAL_DIR/bin/arm64/ota_extractor"
-        ;;
-    x86_64|amd64|*)
-        OTA_EXTRACTOR="$ORIGINAL_DIR/bin/x86_64/ota_extractor"
-        export LD_LIBRARY_PATH="$ORIGINAL_DIR/bin/x86_64:$LD_LIBRARY_PATH"
-        ;;
-esac
-chmod +x "$OTA_EXTRACTOR" 2>/dev/null || true
+OTA_EXTRACTOR_MANIFEST="$ORIGINAL_DIR/tools/ota_extractor/Cargo.toml"
+OTA_EXTRACTOR_BIN="${OTA_EXTRACTOR:-$ORIGINAL_DIR/tools/ota_extractor/target/release/ota_extractor}"
+
+if [ ! -x "$OTA_EXTRACTOR_BIN" ] && command -v ota_extractor >/dev/null 2>&1; then
+    OTA_EXTRACTOR_BIN="$(command -v ota_extractor)"
+fi
+
+if [ ! -x "$OTA_EXTRACTOR_BIN" ]; then
+    if ! command -v cargo >/dev/null 2>&1; then
+        echo "Error: cargo is required to build ota_extractor from $OTA_EXTRACTOR_MANIFEST" >&2
+        exit 1
+    fi
+    echo "Building Rust ota_extractor..."
+    cargo build --release --manifest-path "$OTA_EXTRACTOR_MANIFEST"
+    OTA_EXTRACTOR_BIN="$ORIGINAL_DIR/tools/ota_extractor/target/release/ota_extractor"
+fi
+OTA_EXTRACTOR="$OTA_EXTRACTOR_BIN"
 
 DEVICES_JSON="$ORIGINAL_DIR/scripts/devices.json"
 OUTPUT_DIR="$ORIGINAL_DIR/out"
@@ -130,11 +136,10 @@ detect_model() {
     echo "$detected_model"
 }
 
-if [ ! -f "$OTA_EXTRACTOR" ]; then
-    echo "Error: Extractor binary not found at $OTA_EXTRACTOR" >&2
+if [ ! -x "$OTA_EXTRACTOR" ]; then
+    echo "Error: Extractor binary not executable at $OTA_EXTRACTOR" >&2
     exit 1
 fi
-chmod +x "$OTA_EXTRACTOR"
 
 echo "Downloading initial OTA package..."
 download_file "$1"
@@ -150,38 +155,31 @@ if [ "$MODEL" == "UnknownModel" ]; then
     exit 1
 fi
 
-echo "Extracting initial payload..."
-unzip ota.zip payload.bin || { echo "Failed to unzip payload"; rm -f ota.zip; exit 1; }
-mv payload.bin payload_working.bin
-
 TAG=$(extract_version)
 FINGERPRINT=$(extract_fingerprint)
 BODY="[$TAG]($1) (full)"
-rm ota.zip
 
 mkdir -p ota out dyn boot
 
-"$OTA_EXTRACTOR" -output_dir ota -payload payload_working.bin || { echo "Error: Failed to extract initial payload"; rm -f payload_working.bin; exit 1; }
+echo "Extracting initial payload..."
+"$OTA_EXTRACTOR" -output_dir ota -payload ota.zip -threads "$CORES" || { echo "Error: Failed to extract initial payload"; rm -f ota.zip; exit 1; }
 echo "Initial payload extracted."
-rm payload_working.bin
+rm -f ota.zip
 
 shift
 for i in "$@"; do
     echo "Processing incremental OTA: $i"
     download_file "$i"
-    unzip ota.zip payload.bin || { echo "Failed to unzip incremental payload"; rm -f ota.zip; exit 1; }
-    mv payload.bin payload_working.bin
-    
+
     TAG=$(extract_version)
     FINGERPRINT=$(extract_fingerprint)
     BODY="$BODY -> [$TAG]($i)"
-    rm ota.zip
 
     mkdir -p ota_new
-    "$OTA_EXTRACTOR" -input_dir ota -output_dir ota_new -payload payload_working.bin || { echo "Error: Failed to extract incremental payload for $i"; rm -f payload_working.bin; exit 1; }
+    "$OTA_EXTRACTOR" -input_dir ota -output_dir ota_new -payload ota.zip -threads "$CORES" || { echo "Error: Failed to extract incremental payload for $i"; rm -f ota.zip; exit 1; }
+    rm -f ota.zip
     rm -rf ota
     mv ota_new ota
-    rm payload_working.bin
 done
 
 BODY=$(printf "%s\n\n**Fingerprint:**\n%s" "$BODY" "${FINGERPRINT//|/$'\n'}")
@@ -198,7 +196,7 @@ LOGICAL_PARTITIONS=$(jq -r --arg model "$MODEL" '.devices[$model].logical_partit
 
 if [ -z "$BOOT_PARTITIONS" ] || [ "$BOOT_PARTITIONS" == "null" ] || [ -z "$LOGICAL_PARTITIONS" ] || [ "$LOGICAL_PARTITIONS" == "null" ]; then
     echo "Error: Could not find partition info for model '$MODEL' in $DEVICES_JSON or jq failed." >&2
-    rm -f ota.zip payload_working.bin
+    rm -f ota.zip
     exit 1
 fi
 
