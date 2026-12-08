@@ -65,16 +65,20 @@ EOF
 }
 
 download_with_gdown() {
-    echo "Downloading with gdown: $1"
-    gdown --fuzzy "$1" -O ota.zip
+    local url="$1"
+    local out="${2:-ota.zip}"
+    echo "Downloading with gdown: $url -> $out"
+    gdown --fuzzy "$url" -O "$out"
 }
 
 download_with_aria2c() {
-    echo "Downloading with aria2c using $ARIA2C_CONNECTIONS connections: $1"
-    if ! aria2c -x$ARIA2C_CONNECTIONS -s$ARIA2C_CONNECTIONS --max-tries=5 --retry-wait=5 "$1" -o ota.zip; then
+    local url="$1"
+    local out="${2:-ota.zip}"
+    echo "Downloading with aria2c using $ARIA2C_CONNECTIONS connections: $url -> $out"
+    if ! aria2c -x$ARIA2C_CONNECTIONS -s$ARIA2C_CONNECTIONS --max-tries=5 --retry-wait=5 --summary-interval=0 "$url" -o "$out"; then
         echo "aria2c download failed. Cleaning up and falling back to curl..."
-        rm -f ota.zip ota.zip.aria2
-        if ! curl --retry 3 --retry-delay 5 -fL -o ota.zip "$1"; then
+        rm -f "$out" "${out}.aria2"
+        if ! curl --retry 3 --retry-delay 5 -fL -o "$out" "$url"; then
             echo "Error: curl download fallback failed." >&2
             exit 1
         fi
@@ -83,11 +87,12 @@ download_with_aria2c() {
 
 download_file() {
     local url="$1"
+    local out="${2:-ota.zip}"
     echo "Processing URL: $url"
     if [[ "$url" == *"drive.google.com"* ]]; then
-        download_with_gdown "$url"
+        download_with_gdown "$url" "$out"
     else
-        download_with_aria2c "$url"
+        download_with_aria2c "$url" "$out"
     fi
 }
 
@@ -141,8 +146,19 @@ if [ ! -x "$OTA_EXTRACTOR" ]; then
     exit 1
 fi
 
+URLS=("$@")
+WORK_ROOT="$PWD"
+DL_PID=""
+cleanup_bg() {
+    if [ -n "$DL_PID" ]; then
+        kill "$DL_PID" 2>/dev/null || true
+    fi
+    rm -f "$WORK_ROOT/ota.zip" "$WORK_ROOT/ota_next.zip" "$WORK_ROOT/ota_next.zip.aria2" "$WORK_ROOT/ota.zip.aria2"
+}
+trap cleanup_bg EXIT
+
 echo "Downloading initial OTA package..."
-download_file "$1"
+download_file "${URLS[0]}" "ota.zip"
 echo "Download complete."
 
 echo "Detecting device model..."
@@ -151,32 +167,47 @@ echo "Detected model: $MODEL"
 
 if [ "$MODEL" == "UnknownModel" ]; then
     echo "Error: Auto model detection has failed!" >&2
-    rm -f ota.zip
     exit 1
 fi
 
 TAG=$(extract_version)
 FINGERPRINT=$(extract_fingerprint)
-BODY="[$TAG]($1) (full)"
+BODY="[$TAG](${URLS[0]}) (full)"
 
 mkdir -p ota out dyn boot
 
+# Prefetch first incremental package while extracting the initial full OTA
+if [ ${#URLS[@]} -gt 1 ]; then
+    download_file "${URLS[1]}" "ota_next.zip" &
+    DL_PID=$!
+fi
+
 echo "Extracting initial payload..."
-"$OTA_EXTRACTOR" -output_dir ota -payload ota.zip -threads "$CORES" || { echo "Error: Failed to extract initial payload"; rm -f ota.zip; exit 1; }
+"$OTA_EXTRACTOR" -output_dir ota -payload ota.zip -threads "$CORES" || { echo "Error: Failed to extract initial payload"; exit 1; }
 echo "Initial payload extracted."
 rm -f ota.zip
 
-shift
-for i in "$@"; do
-    echo "Processing incremental OTA: $i"
-    download_file "$i"
+for (( idx=1; idx<${#URLS[@]}; idx++ )); do
+    url="${URLS[$idx]}"
+    echo "Waiting for prefetched incremental OTA: $url"
+    if ! wait "$DL_PID"; then
+        echo "Error: Prefetch download failed for $url" >&2
+        exit 1
+    fi
+    DL_PID=""
+    mv ota_next.zip ota.zip
 
     TAG=$(extract_version)
     FINGERPRINT=$(extract_fingerprint)
-    BODY="$BODY -> [$TAG]($i)"
+    BODY="$BODY -> [$TAG]($url)"
+
+    if [ $((idx + 1)) -lt ${#URLS[@]} ]; then
+        download_file "${URLS[$((idx + 1))]}" "ota_next.zip" &
+        DL_PID=$!
+    fi
 
     mkdir -p ota_new
-    "$OTA_EXTRACTOR" -input_dir ota -output_dir ota_new -payload ota.zip -threads "$CORES" -prune_input || { echo "Error: Failed to extract incremental payload for $i"; rm -f ota.zip; exit 1; }
+    "$OTA_EXTRACTOR" -input_dir ota -output_dir ota_new -payload ota.zip -threads "$CORES" -prune_input || { echo "Error: Failed to extract incremental payload for $url"; exit 1; }
     rm -f ota.zip
     rm -rf ota
     mv ota_new ota
@@ -233,13 +264,20 @@ generate_metadata_notice > spike0en_nothing_archive.txt
 
 echo "Archiving images using Rust streaming .tar.zst..."
 
+BOOT_PACK_PID=""
+FW_PACK_PID=""
 if [ -d "../boot" ] && [ "$(ls -A ../boot 2>/dev/null)" ]; then
-    "$OTA_EXTRACTOR" pack -input_dir ../boot -output "../out/${TAG}-image-boot.tar.zst" -level 15 -threads "$COMPRESSION_THREADS" -prune
+    "$OTA_EXTRACTOR" pack -input_dir ../boot -output "../out/${TAG}-image-boot.tar.zst" -level 15 -threads "$COMPRESSION_THREADS" -prune &
+    BOOT_PACK_PID=$!
 fi
 
 if [ -d "../ota" ] && [ "$(ls -A ../ota 2>/dev/null)" ]; then
-    "$OTA_EXTRACTOR" pack -input_dir ../ota -output "../out/${TAG}-image-firmware.tar.zst" -level 15 -threads "$COMPRESSION_THREADS" -prune
+    "$OTA_EXTRACTOR" pack -input_dir ../ota -output "../out/${TAG}-image-firmware.tar.zst" -level 15 -threads "$COMPRESSION_THREADS" -prune &
+    FW_PACK_PID=$!
 fi
+
+[ -n "$BOOT_PACK_PID" ] && wait "$BOOT_PACK_PID"
+[ -n "$FW_PACK_PID" ] && wait "$FW_PACK_PID"
 
 # Split dynamic/super partition images into 1950 MiB chunks (<2 GiB GitHub Release limit) with long-distance dedup
 if [ -d "../dyn" ] && [ "$(ls -A ../dyn 2>/dev/null)" ]; then
