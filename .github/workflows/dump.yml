@@ -67,7 +67,7 @@ jobs:
         if: inputs.runner_type == 'github'
         run: |
           sudo apt update
-          sudo apt -y install python3-pip aria2 zstd p7zip-full parallel xxhash
+          sudo apt -y install python3-pip aria2 zstd parallel xxhash
           python3 -m pip install gdown || python3 -m pip install --break-system-packages gdown
 
       - name: Setup Rust toolchain

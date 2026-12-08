@@ -13,11 +13,11 @@ DETECTED_CORES=$(nproc)
 CORES=$((DETECTED_CORES > 44 ? 44 : DETECTED_CORES))
 echo "Detected $DETECTED_CORES CPU cores, using $CORES cores for parallel processing"
 
-ARIA2C_CONNECTIONS=$((CORES > 16 ? 16 : CORES))
+ARIA2C_CONNECTIONS=16
 PARALLEL_JOBS=$CORES
 COMPRESSION_THREADS=$CORES
 
-echo "Thread allocation - ARIA2C: $ARIA2C_CONNECTIONS, PARALLEL: $PARALLEL_JOBS, 7Z: $COMPRESSION_THREADS"
+echo "Thread allocation - ARIA2C: $ARIA2C_CONNECTIONS, PARALLEL: $PARALLEL_JOBS, ZSTD: $COMPRESSION_THREADS"
 
 export PARALLEL="-j$PARALLEL_JOBS"
 
@@ -231,19 +231,23 @@ generate_metadata_notice > spike0en_nothing_archive.txt
 [ -d "../boot" ] && cp spike0en_nothing_archive.txt ../boot/
 [ -d "../dyn" ] && cp spike0en_nothing_archive.txt ../dyn/
 
-echo "Archiving images using optimized compression settings..."
+echo "Archiving images using Rust streaming .tar.zst..."
 
 if [ -d "../boot" ] && [ "$(ls -A ../boot 2>/dev/null)" ]; then
-    (cd ../boot && 7z a -mmt$COMPRESSION_THREADS -mx6 ../out/${TAG}-image-boot.7z * && rm -rf ../boot)
+    "$OTA_EXTRACTOR" pack -input_dir ../boot -output "../out/${TAG}-image-boot.tar.zst" -level 15 -threads "$COMPRESSION_THREADS" -prune
 fi
 
 if [ -d "../ota" ] && [ "$(ls -A ../ota 2>/dev/null)" ]; then
-    (cd ../ota && 7z a -mmt$COMPRESSION_THREADS -mx6 ../out/${TAG}-image-firmware.7z * && rm -rf ../ota)
+    "$OTA_EXTRACTOR" pack -input_dir ../ota -output "../out/${TAG}-image-firmware.tar.zst" -level 15 -threads "$COMPRESSION_THREADS" -prune
 fi
 
-# Split dynamic/super partition images into 2GB chunks with fast LZMA2 (-mx1) to stay under release limits without bottlenecking CPU
+# Split dynamic/super partition images into 1950 MiB chunks (<2 GiB GitHub Release limit) with long-distance dedup
 if [ -d "../dyn" ] && [ "$(ls -A ../dyn 2>/dev/null)" ]; then
-    (cd ../dyn && 7z a -mmt$COMPRESSION_THREADS -mx1 -v2000M ../out/${TAG}-image-logical.7z * && rm -rf ../dyn)
+    LOGICAL_ZSTD_LEVEL=6
+    if [ "$COMPRESSION_THREADS" -gt 8 ]; then
+        LOGICAL_ZSTD_LEVEL=10
+    fi
+    "$OTA_EXTRACTOR" pack -input_dir ../dyn -output "../out/${TAG}-image-logical.tar.zst" -level "$LOGICAL_ZSTD_LEVEL" -threads "$COMPRESSION_THREADS" -window_log 27 -split_mib 1950 -prune
 fi
 
 echo "Setting GitHub Actions outputs..."

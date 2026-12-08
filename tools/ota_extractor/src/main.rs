@@ -1,3 +1,4 @@
+mod pack;
 mod verity;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -131,26 +132,45 @@ async fn detect_input_kind(path: &Path) -> Result<InputKind> {
     detect_input_kind_from_magic(&magic)
 }
 
-fn summarize_operations(partitions: &[PartitionUpdate]) -> (BTreeMap<String, usize>, Vec<String>) {
+fn is_supported_op(op_type: install_operation::Type) -> bool {
+    matches!(
+        op_type,
+        install_operation::Type::Replace
+            | install_operation::Type::ReplaceBz
+            | install_operation::Type::ReplaceXz
+            | install_operation::Type::Zstd
+            | install_operation::Type::Zero
+            | install_operation::Type::Discard
+            | install_operation::Type::SourceCopy
+            | install_operation::Type::SourceBsdiff
+            | install_operation::Type::BrotliBsdiff
+            | install_operation::Type::Puffdiff
+            | install_operation::Type::Lz4diffBsdiff
+            | install_operation::Type::Lz4diffPuffdiff
+    )
+}
+
+fn summarize_operations(
+    partitions: &[PartitionUpdate],
+) -> (BTreeMap<String, usize>, BTreeMap<String, Vec<String>>) {
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-    let mut zucchini_partitions = Vec::new();
+    let mut unsupported: BTreeMap<String, Vec<String>> = BTreeMap::new();
 
     for part in partitions {
-        let mut has_zucchini = false;
         for op in &part.operations {
             let op_type = op.r#type();
             let name = format!("{op_type:?}");
-            *counts.entry(name).or_insert(0) += 1;
-            if op_type == install_operation::Type::Zucchini {
-                has_zucchini = true;
+            *counts.entry(name.clone()).or_insert(0) += 1;
+            if !is_supported_op(op_type) {
+                let list = unsupported.entry(name).or_default();
+                if !list.contains(&part.partition_name) {
+                    list.push(part.partition_name.clone());
+                }
             }
-        }
-        if has_zucchini {
-            zucchini_partitions.push(part.partition_name.clone());
         }
     }
 
-    (counts, zucchini_partitions)
+    (counts, unsupported)
 }
 
 async fn verify_partition_sha256(path: &Path, expected: &[u8]) -> Result<()> {
@@ -215,24 +235,27 @@ async fn run(cfg: Config) -> Result<()> {
         bail!("No matching partitions found in payload");
     }
 
-    let (op_counts, zucchini_partitions) = summarize_operations(&selected);
+    let (op_counts, unsupported_ops) = summarize_operations(&selected);
     let ops_summary = op_counts
         .iter()
         .map(|(k, v)| format!("{k}={v}"))
         .collect::<Vec<_>>()
         .join(", ");
     println!(
-        "Payload ready: {} partitions, block_size={}, ops=[{}]",
+        "Payload ready: {} partitions, minor_version={}, block_size={}, ops=[{}]",
         selected.len(),
+        manifest.minor_version.unwrap_or(0),
         block_size,
         ops_summary
     );
 
-    if !zucchini_partitions.is_empty() {
-        bail!(
-            "Unsupported ZUCCHINI delta operations present in partitions: {}",
-            zucchini_partitions.join(", ")
-        );
+    if !unsupported_ops.is_empty() {
+        let details = unsupported_ops
+            .iter()
+            .map(|(op, parts)| format!("{op}: [{}]", parts.join(", ")))
+            .collect::<Vec<_>>()
+            .join("; ");
+        bail!("Unsupported AOSP install operation(s): {details}");
     }
 
     let total_threads = cfg.threads.max(1);
@@ -253,6 +276,34 @@ async fn run(cfg: Config) -> Result<()> {
             let name = partition.partition_name.clone();
             let out_path = out_dir.join(format!("{name}.img"));
             let reporter = NoOpReporter;
+
+            if let (Some(src_dir), Some(old_info)) =
+                (source_dir.as_ref(), partition.old_partition_info.as_ref())
+            {
+                let old_path = src_dir.join(format!("{name}.img"));
+                if old_path.exists() {
+                    if let Some(expected_size) = old_info.size {
+                        let actual_size = fs::metadata(&old_path)
+                            .await
+                            .with_context(|| format!("Failed to stat {}", old_path.display()))?
+                            .len();
+                        if actual_size != expected_size {
+                            bail!(
+                                "Source partition {name}.img size mismatch: expected {expected_size}, got {actual_size}"
+                            );
+                        }
+                    }
+                    if let Some(expected_hash) = old_info.hash.as_deref()
+                        && !expected_hash.is_empty()
+                    {
+                        verify_partition_sha256(&old_path, expected_hash)
+                            .await
+                            .with_context(|| {
+                                format!("Source partition {name}.img does not match incremental base build")
+                            })?;
+                    }
+                }
+            }
 
             dump_partition(
                 &partition,
@@ -319,7 +370,29 @@ async fn run(cfg: Config) -> Result<()> {
 
 #[tokio::main]
 async fn main() {
-    let exit_code = match parse_args(std::env::args()) {
+    let mut args = std::env::args();
+    let _bin = args.next();
+    let rest: Vec<String> = args.collect();
+
+    if rest.first().map(String::as_str) == Some("pack") {
+        let exit_code = match pack::parse_pack_args(rest.into_iter().skip(1)) {
+            Ok(cfg) => match pack::run_pack(cfg) {
+                Ok(()) => 0,
+                Err(err) => {
+                    eprintln!("Error: {err:#}");
+                    1
+                }
+            },
+            Err(err) => {
+                eprintln!("Argument error: {err:#}");
+                2
+            }
+        };
+        std::process::exit(exit_code);
+    }
+
+    let full_args = std::iter::once("ota_extractor".to_string()).chain(rest);
+    let exit_code = match parse_args(full_args) {
         Ok(cfg) => match run(cfg).await {
             Ok(()) => 0,
             Err(err) => {
