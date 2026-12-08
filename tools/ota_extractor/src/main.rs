@@ -173,19 +173,26 @@ fn summarize_operations(
     (counts, unsupported)
 }
 
-async fn verify_partition_sha256(path: &Path, expected: &[u8]) -> Result<()> {
+async fn verify_partition_sha256(
+    path: &Path,
+    expected: &[u8],
+    max_bytes: Option<u64>,
+) -> Result<()> {
     let mut file = File::open(path)
         .await
         .with_context(|| format!("Failed to open {} for verification", path.display()))?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; VERIFY_BUF_SIZE];
+    let mut remaining = max_bytes.unwrap_or(u64::MAX);
 
-    loop {
-        let read = file.read(&mut buf).await?;
+    while remaining > 0 {
+        let cap = usize::try_from(remaining.min(buf.len() as u64)).unwrap_or(buf.len());
+        let read = file.read(&mut buf[..cap]).await?;
         if read == 0 {
             break;
         }
         hasher.update(&buf[..read]);
+        remaining -= read as u64;
     }
 
     let actual = hasher.finalize();
@@ -277,8 +284,21 @@ async fn run(cfg: Config) -> Result<()> {
             let out_path = out_dir.join(format!("{name}.img"));
             let reporter = NoOpReporter;
 
-            if let (Some(src_dir), Some(old_info)) =
-                (source_dir.as_ref(), partition.old_partition_info.as_ref())
+            let has_diff_ops = partition.operations.iter().any(|op| {
+                matches!(
+                    op.r#type(),
+                    install_operation::Type::SourceCopy
+                        | install_operation::Type::SourceBsdiff
+                        | install_operation::Type::BrotliBsdiff
+                        | install_operation::Type::Puffdiff
+                        | install_operation::Type::Lz4diffBsdiff
+                        | install_operation::Type::Lz4diffPuffdiff
+                )
+            });
+
+            if has_diff_ops
+                && let (Some(src_dir), Some(old_info)) =
+                    (source_dir.as_ref(), partition.old_partition_info.as_ref())
             {
                 let old_path = src_dir.join(format!("{name}.img"));
                 if old_path.exists() {
@@ -287,16 +307,16 @@ async fn run(cfg: Config) -> Result<()> {
                             .await
                             .with_context(|| format!("Failed to stat {}", old_path.display()))?
                             .len();
-                        if actual_size != expected_size {
+                        if actual_size < expected_size {
                             bail!(
-                                "Source partition {name}.img size mismatch: expected {expected_size}, got {actual_size}"
+                                "Source partition {name}.img smaller than expected: need >= {expected_size}, got {actual_size}"
                             );
                         }
                     }
                     if let Some(expected_hash) = old_info.hash.as_deref()
                         && !expected_hash.is_empty()
                     {
-                        verify_partition_sha256(&old_path, expected_hash)
+                        verify_partition_sha256(&old_path, expected_hash, old_info.size)
                             .await
                             .with_context(|| {
                                 format!("Source partition {name}.img does not match incremental base build")
@@ -332,7 +352,7 @@ async fn run(cfg: Config) -> Result<()> {
                 .and_then(|info| info.hash.as_deref())
                 && !expected_hash.is_empty()
             {
-                verify_partition_sha256(&out_path, expected_hash)
+                verify_partition_sha256(&out_path, expected_hash, None)
                     .await
                     .with_context(|| format!("Hash verification failed for partition {name}"))?;
             }
