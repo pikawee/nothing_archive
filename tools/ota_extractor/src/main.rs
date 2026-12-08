@@ -1,3 +1,5 @@
+mod verity;
+
 use anyhow::{Context, Result, anyhow, bail};
 use futures::future::join_all;
 use payload_dumper::payload::payload_dumper::{
@@ -26,6 +28,7 @@ struct Config {
     input_dir: Option<PathBuf>,
     threads: usize,
     partitions: Option<HashSet<String>>,
+    prune_input: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +46,7 @@ where
     let mut input_dir: Option<PathBuf> = None;
     let mut threads: Option<usize> = None;
     let mut partitions: Option<HashSet<String>> = None;
+    let mut prune_input = false;
 
     let mut iter = args.into_iter().skip(1);
     while let Some(flag) = iter.next() {
@@ -79,9 +83,12 @@ where
                     partitions = Some(set);
                 }
             }
+            "-prune_input" | "--prune_input" => {
+                prune_input = true;
+            }
             "-h" | "--help" => {
                 println!(
-                    "Usage: ota_extractor -output_dir <DIR> -payload <FILE> [-input_dir <DIR>] [-threads <N>] [-partitions <LIST>]"
+                    "Usage: ota_extractor -output_dir <DIR> -payload <FILE> [-input_dir <DIR>] [-threads <N>] [-partitions <LIST>] [-prune_input]"
                 );
                 std::process::exit(0);
             }
@@ -99,6 +106,7 @@ where
         input_dir,
         threads: threads.unwrap_or(default_threads),
         partitions,
+        prune_input,
     })
 }
 
@@ -227,8 +235,11 @@ async fn run(cfg: Config) -> Result<()> {
         );
     }
 
-    let workers = cfg.threads.min(selected.len()).max(1);
+    let total_threads = cfg.threads.max(1);
+    let workers = total_threads.min(selected.len()).max(1);
+    let fec_workers = total_threads.min(8).max(1);
     let semaphore = Arc::new(Semaphore::new(workers));
+    let prune_input = cfg.prune_input;
     let mut tasks = Vec::with_capacity(selected.len());
 
     for partition in selected {
@@ -250,10 +261,19 @@ async fn run(cfg: Config) -> Result<()> {
                 out_path.clone(),
                 &reader,
                 &reporter,
-                source_dir,
+                source_dir.clone(),
             )
             .await
             .with_context(|| format!("Extraction failed for partition {name}"))?;
+
+            let verity_path = out_path.clone();
+            let verity_part = partition.clone();
+            tokio::task::spawn_blocking(move || {
+                verity::apply_verity(&verity_path, &verity_part, block_size, fec_workers)
+            })
+            .await
+            .map_err(|e| anyhow!("Verity worker panicked for {name}: {e}"))?
+            .with_context(|| format!("Verity generation failed for partition {name}"))?;
 
             if let Some(expected_hash) = partition
                 .new_partition_info
@@ -264,6 +284,13 @@ async fn run(cfg: Config) -> Result<()> {
                 verify_partition_sha256(&out_path, expected_hash)
                     .await
                     .with_context(|| format!("Hash verification failed for partition {name}"))?;
+            }
+
+            if prune_input && let Some(src_dir) = source_dir {
+                let old_path = src_dir.join(format!("{name}.img"));
+                if old_path.exists() {
+                    let _ = fs::remove_file(&old_path).await;
+                }
             }
 
             println!("Extracted & verified: {name}.img");

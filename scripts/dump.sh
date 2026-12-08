@@ -176,7 +176,7 @@ for i in "$@"; do
     BODY="$BODY -> [$TAG]($i)"
 
     mkdir -p ota_new
-    "$OTA_EXTRACTOR" -input_dir ota -output_dir ota_new -payload ota.zip -threads "$CORES" || { echo "Error: Failed to extract incremental payload for $i"; rm -f ota.zip; exit 1; }
+    "$OTA_EXTRACTOR" -input_dir ota -output_dir ota_new -payload ota.zip -threads "$CORES" -prune_input || { echo "Error: Failed to extract incremental payload for $i"; rm -f ota.zip; exit 1; }
     rm -f ota.zip
     rm -rf ota
     mv ota_new ota
@@ -234,19 +234,17 @@ generate_metadata_notice > spike0en_nothing_archive.txt
 echo "Archiving images using optimized compression settings..."
 
 if [ -d "../boot" ] && [ "$(ls -A ../boot 2>/dev/null)" ]; then
-    (cd ../boot && 7z a -mmt$COMPRESSION_THREADS -mx6 ../out/${TAG}-image-boot.7z * && rm -rf ../boot) &
+    (cd ../boot && 7z a -mmt$COMPRESSION_THREADS -mx6 ../out/${TAG}-image-boot.7z * && rm -rf ../boot)
 fi
 
 if [ -d "../ota" ] && [ "$(ls -A ../ota 2>/dev/null)" ]; then
-    (cd ../ota && 7z a -mmt$COMPRESSION_THREADS -mx6 ../out/${TAG}-image-firmware.7z * && rm -rf ../ota) &
+    (cd ../ota && 7z a -mmt$COMPRESSION_THREADS -mx6 ../out/${TAG}-image-firmware.7z * && rm -rf ../ota)
 fi
 
-# Split dynamic/super partition images into 2GB chunks to stay under release upload limits
+# Split dynamic/super partition images into 2GB chunks with fast LZMA2 (-mx1) to stay under release limits without bottlenecking CPU
 if [ -d "../dyn" ] && [ "$(ls -A ../dyn 2>/dev/null)" ]; then
-    (cd ../dyn && 7z a -mmt$COMPRESSION_THREADS -mx6 -v2000M ../out/${TAG}-image-logical.7z * && rm -rf ../dyn) &
+    (cd ../dyn && 7z a -mmt$COMPRESSION_THREADS -mx1 -v2000M ../out/${TAG}-image-logical.7z * && rm -rf ../dyn)
 fi
-
-wait
 
 echo "Setting GitHub Actions outputs..."
 
