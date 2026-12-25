@@ -62,7 +62,7 @@ To learn more about the development, testing, and distribution process behind No
 
 ## Select Your Device
 
-Select your device model below to view its complete Nothing OS update history and official changelogs.
+Select your device model below to view its complete Nothing OS update history and official changelogs, or [compare two builds side by side](/compare).
 
 import DeviceGrid from '@site/src/components/DeviceGrid';
 

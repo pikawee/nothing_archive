@@ -203,6 +203,43 @@
   color: #FF4D52;
 }
 
+.cardPinned {
+  border-color: var(--text-accent-danger, #D71920);
+}
+
+.pinBtn {
+  position: absolute;
+  top: 0.65rem;
+  right: 0.65rem;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0 0.45rem;
+  border-radius: 999px;
+  border: 1px solid hsl(var(--border));
+  background-color: hsl(var(--card) / 0.85);
+  color: var(--ifm-color-content-muted);
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.64rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.pinBtn:hover {
+  color: var(--ifm-color-content);
+  border-color: hsl(var(--foreground) / 0.3);
+}
+
+.pinBtnActive {
+  color: var(--text-accent-danger, #D71920);
+  border-color: rgba(215, 25, 32, 0.35);
+  background-color: rgba(215, 25, 32, 0.08);
+}
+
 .sectionHeader {
   font-family: var(--ifm-font-family-base);
   font-size: 1.02rem;
