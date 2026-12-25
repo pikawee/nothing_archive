@@ -22,6 +22,8 @@ import {
   FaArrowDownZA,
   FaFolder,
   FaCheck,
+  FaStar,
+  FaClock,
 } from 'react-icons/fa6';
 import clsx from 'clsx';
 import {
@@ -458,6 +460,8 @@ export default function ShowcaseFilterDrawer({
               {(() => {
                 const sortOptions: DrawerSortOption[] = [
                   { id: 'random', label: 'Random', icon: <FaShuffle size={12} /> },
+                  { id: 'newest', label: 'Latest Added', icon: <FaClock size={12} /> },
+                  { id: 'stars', label: 'Stars', icon: <FaStar size={12} /> },
                   { id: 'az', label: 'Title (A → Z)', icon: <FaArrowDownAZ size={12} /> },
                   { id: 'za', label: 'Title (Z → A)', icon: <FaArrowDownZA size={12} /> },
                   ...(selectedCategory === 'all' && selectedSubCategory === 'all'
