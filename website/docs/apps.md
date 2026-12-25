@@ -39,6 +39,7 @@ See [Nothing Playground Glyph Toys](https://playground.nothing.tech/toys) for of
 | [Glyph Cars](https://github.com/AlyaNs1/GlyphCars) | AlyaNs1 | Car Game For Nothing Phone (3)'s Glyph Matrix |
 | [Glyph Catch](https://github.com/equalparts/glyph-catch) | equalparts | Pokémon collecting fan-game for Nothing Phone (3) |
 | [Glyph Catch](https://github.com/ErikPeTo1/glyph-catch) | ErikPeTo1 | Pokémon catching game for Nothing Phone (3) continued from [equalparts](https://github.com/equalparts/glyph-catch) with 649 Pokémon and team widgets |
+| [Glyph Fork Demo](https://glyph-fork-demo.org/app) | ForkTester | Demo entry verifying automated showcase PR sorting on fork. Available on Android. ([Repo](https://github.com/forktester/glyph-fork-demo)) |
 | [Glyph Invaders](https://github.com/rembo226/GlyphInvaders) | rembo226 | Space Invaders game |
 | [Glyph Lab](https://play.google.com/store/apps/details?id=com.projectkriya.glyphlab) | Vimanam Studio | Interactive Glyph Matrix toys for Nothing devices |
 | [Glyph Life](https://github.com/Yuma-Eimymk2/glyph-life) | Yuma-Eimymk2 | Conway's Game of Life toy for the Nothing Phone (4a) Pro's Glyph Matrix |
