@@ -119,6 +119,7 @@ See [Nothing Playground Glyph Toys](https://playground.nothing.tech/toys) for of
 | [Dotwave](https://github.com/AK-120/GlyphControllers) | AK-120 | Reactive Glyph Matrix controller for Nothing Phone (4a) Pro with volume, charging, and media visualizers |
 | [Glphy](https://github.com/manttii/Glphy-Nothing) | manttii | Create, preview, and trigger custom Glyph Matrix animations on Nothing phones |
 | [Glyf1](https://github.com/dfrost90/glyf1) | dfrost90 | F1 companion for Nothing phones with Glyph Matrix and home-screen race updates. |
+| [Glyph Audit Demo](https://play.google.com/store/apps/details?id=com.audit.glyphdemo) | AuditDev | Audits automated showcase PR formatting without redundant platform text. ([Repo](https://github.com/auditdev/glyph-audit-demo)) |
 | [Glyph Barty](https://github.com/Link2011-Act2/GlyphBarty) | Link2011-Act2 | Glyph visualizer app incorporating both Nothing-inspired and Material 3 UI interfaces |
 | [Glyph Beat](https://play.google.com/store/apps/details?id=com.pauwma.glyphbeat) | pauwma | Media visualizer with themes |
 | [Glyph Counter](https://github.com/abolaith1415/GlyphCounter) | abolaith1415 | Tally counter Glyph Toy for Nothing Phone (3) that counts via volume keys and resets with the Glyph Button |
