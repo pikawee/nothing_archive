@@ -8,10 +8,99 @@ const path = require('path');
 const https = require('https');
 
 const DOCS_DIR = path.join(__dirname, '..', 'docs');
+const childProcess = require('node:child_process');
 const OUT_FILE = path.join(__dirname, '..', 'src', 'data', 'showcase-items.json');
 const ICONS_CACHE_FILE = path.join(__dirname, '..', 'src', 'data', 'showcase-icons-cache.json');
 const PRICING_CACHE_FILE = path.join(__dirname, '..', 'src', 'data', 'showcase-pricing-cache.json');
+const REPOS_CACHE_FILE = path.join(__dirname, '..', 'src', 'data', 'showcase-repos-cache.json');
 const CONFIG_FILE = path.join(__dirname, '..', 'src', 'data', 'showcase-config.json');
+const REPO_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const STALE_THRESHOLD_MS = 18 * 30 * 24 * 60 * 60 * 1000;
+
+function loadReposCache() {
+  if (!fs.existsSync(REPOS_CACHE_FILE)) return {};
+  try {
+    return JSON.parse(fs.readFileSync(REPOS_CACHE_FILE, 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+function saveReposCache(cache) {
+  fs.mkdirSync(path.dirname(REPOS_CACHE_FILE), { recursive: true });
+  fs.writeFileSync(REPOS_CACHE_FILE, JSON.stringify(cache, null, 2));
+}
+
+function extractGitHubRepoSlug(githubUrl) {
+  if (!githubUrl) return null;
+  const m = githubUrl.match(/github\.com\/([a-zA-Z0-9_-]+)\/([a-zA-Z0-9._-]+)/i);
+  if (!m) return null;
+  const repo = m[2].replace(/\.git$/i, '').replace(/\/.*$/, '');
+  if (!m[1] || !repo) return null;
+  return `${m[1]}/${repo}`;
+}
+
+function collectAddedDates() {
+  const map = new Map();
+  try {
+    const out = childProcess.execSync(
+      'git log --reverse --format=COMMIT:%cI --unified=0 -p -- docs/apps.md docs/projects.md',
+      { cwd: path.join(__dirname, '..'), encoding: 'utf8', maxBuffer: 25 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] },
+    );
+    let currentDate = '';
+    for (const line of out.split(/\r?\n/)) {
+      if (line.startsWith('COMMIT:')) {
+        currentDate = line.slice(7, 17);
+        continue;
+      }
+      if (!currentDate || !line.startsWith('+|')) continue;
+      const cellMatch = line.match(/^\+\|\s*\[([^\]]+)\]\(([^)]+)\)/);
+      if (cellMatch) {
+        const key = slugify(cellMatch[1]);
+        if (key && !map.has(key)) {
+          map.set(key, currentDate);
+        }
+      }
+    }
+  } catch {
+    // Environments without git history omit addedAt sorting gracefully.
+  }
+  return map;
+}
+
+async function resolveCanonicalGithubAvatar(owner) {
+  const sourceUrl = `https://github.com/${owner}.png?size=80`;
+  try {
+    const res = await fetch(sourceUrl, { method: 'HEAD', redirect: 'follow', signal: AbortSignal.timeout(4000) });
+    if (!res.ok) return null;
+    if (res.url && res.url.includes('avatars.githubusercontent.com')) {
+      return res.url;
+    }
+    return sourceUrl;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchGithubRepoMeta(repoSlug, token) {
+  const headers = { 'User-Agent': 'Nothing-Archive-Build', Accept: 'application/vnd.github+json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`https://api.github.com/repos/${repoSlug}`, {
+    headers,
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!res.ok) return null;
+  const data = await res.json();
+  const pushedMs = data.pushed_at ? new Date(data.pushed_at).getTime() : 0;
+  const rawSpdx = data.license?.spdx_id;
+  return {
+    stars: typeof data.stargazers_count === 'number' ? data.stargazers_count : 0,
+    license: rawSpdx && rawSpdx !== 'NOASSERTION' ? rawSpdx : undefined,
+    archived: Boolean(data.archived),
+    stale: pushedMs > 0 ? Date.now() - pushedMs > STALE_THRESHOLD_MS : false,
+    fetchedAt: Date.now(),
+  };
+}
 
 // Curated editorial configuration for spotlight slugs, platform overrides, and category overrides
 const showcaseConfig = fs.existsSync(CONFIG_FILE) ? JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) : {};
@@ -599,7 +688,7 @@ async function main() {
 
   const allParsedItems = [...appItems, ...projectItems];
 
-  // Pre-validate uncached GitHub owner avatars in parallel batches so CI runs stay fast
+  // Resolve uncached or redirect-only GitHub owner avatars to canonical avatars.githubusercontent.com URLs.
   const uncachedOwners = new Set();
   for (const item of allParsedItems) {
     const githubUrl = item.links.github;
@@ -607,7 +696,8 @@ async function main() {
       const m = githubUrl.match(/github\.com\/([a-zA-Z0-9_-]+)/);
       if (m && m[1]) {
         const ghKey = `gh_${m[1].toLowerCase()}`;
-        if (!Object.hasOwn(iconsCache, ghKey)) {
+        const cachedVal = iconsCache[ghKey];
+        if (!Object.hasOwn(iconsCache, ghKey) || (typeof cachedVal === 'string' && cachedVal.includes('github.com/'))) {
           uncachedOwners.add(m[1]);
         }
       }
@@ -617,13 +707,13 @@ async function main() {
   for (let i = 0; i < ownersList.length; i += 20) {
     await Promise.all(ownersList.slice(i, i + 20).map(async (owner) => {
       const ghKey = `gh_${owner.toLowerCase()}`;
-      const avatarUrl = `https://github.com/${owner}.png?size=80`;
-      try {
-        const res = await fetch(avatarUrl, { method: 'HEAD', signal: AbortSignal.timeout(3000) });
-        iconsCache[ghKey] = res.ok ? avatarUrl : null;
+      const resolved = await resolveCanonicalGithubAvatar(owner);
+      if (resolved) {
+        iconsCache[ghKey] = resolved;
         iconsFetchedCount++;
-      } catch {
-        // Leave uncached on transient network failure so fallback still works
+      } else if (!Object.hasOwn(iconsCache, ghKey)) {
+        iconsCache[ghKey] = null;
+        iconsFetchedCount++;
       }
     }));
   }
@@ -641,7 +731,13 @@ async function main() {
       if (match && match[1]) {
         const pkgId = match[1];
         if (iconsCache[pkgId]) {
-          item.iconUrl = iconsCache[pkgId];
+          // Normalize stale cached URLs too, not only freshly fetched icons.
+          const normalized = normalizePlayStoreIconUrl(iconsCache[pkgId]);
+          if (normalized && normalized !== iconsCache[pkgId]) {
+            iconsCache[pkgId] = normalized;
+            iconsFetchedCount++;
+          }
+          item.iconUrl = normalized || iconsCache[pkgId];
         } else {
           const fetchedIcon = await fetchPlayStoreIcon(pkgId);
           if (fetchedIcon) {
@@ -721,8 +817,6 @@ async function main() {
     console.log(`[parse-showcase] Fetched ${pricingFetchedCount} new Play Store pricing records.`);
   }
 
-  // Compute total projects count per developer across both sources and collect multi-category keys
-  const devCounts = new Map();
   const uniqueItemsMap = new Map();
   const uniqueItems = [];
   const usedSlugs = new Set();
@@ -756,11 +850,6 @@ async function main() {
       item.subCategoryKeys = [item.subCategoryKey];
       uniqueItemsMap.set(key, item);
       uniqueItems.push(item);
-      const devs = parseDevelopers(item.developer);
-      for (const d of devs) {
-        const devKey = d.toLowerCase().trim();
-        devCounts.set(devKey, (devCounts.get(devKey) || 0) + 1);
-      }
     } else {
       const existing = uniqueItemsMap.get(key);
       if (!existing.categoryKeys.includes(item.categoryKey)) {
@@ -772,24 +861,61 @@ async function main() {
     }
   }
 
+  const addedDates = collectAddedDates();
+  const reposCache = loadReposCache();
+  const ghToken = process.env.GITHUB_TOKEN || '';
+  let reposFetched = 0;
+
+  if (ghToken) {
+    const repoSlugs = new Set();
+    for (const item of uniqueItems) {
+      const slug = extractGitHubRepoSlug(item.links.github);
+      if (!slug) continue;
+      const cached = reposCache[slug.toLowerCase()];
+      if (!cached || Date.now() - (cached.fetchedAt || 0) > REPO_CACHE_TTL_MS) {
+        repoSlugs.add(slug);
+      }
+    }
+    const slugList = [...repoSlugs];
+    for (let i = 0; i < slugList.length; i += 10) {
+      await Promise.all(slugList.slice(i, i + 10).map(async (slug) => {
+        try {
+          const meta = await fetchGithubRepoMeta(slug, ghToken);
+          if (meta) {
+            reposCache[slug.toLowerCase()] = meta;
+            reposFetched++;
+          }
+        } catch {
+          // Leave existing cached metadata intact on transient failures.
+        }
+      }));
+    }
+    if (reposFetched > 0) {
+      saveReposCache(reposCache);
+      console.log(`[parse-showcase] Updated metadata for ${reposFetched} GitHub repositories.`);
+    }
+  }
+
   const allItems = [];
   for (const item of uniqueItems) {
-    const devs = parseDevelopers(item.developer);
-    // Use max count among co-developers or fallback to 1
-    let maxCount = 1;
-    for (const d of devs) {
-      const devKey = d.toLowerCase().trim();
-      const count = devCounts.get(devKey) || 1;
-      if (count > maxCount) maxCount = count;
+    const { hasDistinctSubCategory: _unusedHasSub, categoryHierarchy: _unusedHierarchy, ...compactItem } = item;
+    const addedAt = addedDates.get(item.slug);
+    if (addedAt) {
+      compactItem.addedAt = addedAt;
     }
-    allItems.push({
-      ...item,
-      developerProjectsCount: maxCount,
-    });
+    const repoSlug = extractGitHubRepoSlug(item.links.github);
+    const repoMeta = repoSlug ? reposCache[repoSlug.toLowerCase()] : null;
+    if (repoMeta) {
+      compactItem.stars = repoMeta.stars;
+      if (repoMeta.license) compactItem.license = repoMeta.license;
+      if (repoMeta.archived) compactItem.archived = true;
+      if (repoMeta.stale && !repoMeta.archived) compactItem.stale = true;
+    }
+    allItems.push(compactItem);
   }
 
   // Generate structured category hierarchy directly from parsed Markdown headings
-  const categories = buildDynamicCategoryHierarchy(allItems);
+  const categories = buildDynamicCategoryHierarchy(uniqueItems);
 
   const payload = {
     items: allItems,
@@ -797,7 +923,7 @@ async function main() {
   };
 
   fs.mkdirSync(path.dirname(OUT_FILE), { recursive: true });
-  fs.writeFileSync(OUT_FILE, JSON.stringify(payload, null, 2));
+  fs.writeFileSync(OUT_FILE, JSON.stringify(payload));
 
   console.log(`[parse-showcase] Success: Wrote ${allItems.length} items with hierarchical categories to showcase-items.json.`);
 }

@@ -20,7 +20,7 @@
 }
 
 .heroBanner {
-  padding: 3.5rem 0 2.5rem 0;
+  padding: 2rem 0 2.5rem 0;
   text-align: center;
   position: relative;
   overflow: visible;
@@ -29,7 +29,13 @@
   align-items: center;
   justify-content: center;
   background: transparent !important;
-  z-index: 1;
+  z-index: 2;
+}
+
+@media screen and (max-width: 576px) {
+  .heroBanner {
+    padding: 1.25rem 0 2rem 0;
+  }
 }
 
 [data-theme='dark'] .heroBanner {
