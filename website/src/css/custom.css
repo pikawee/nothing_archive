@@ -268,13 +268,13 @@ div[class*="tableWrapper"] table td,
   --ifm-color-success-lighter: #1cd094;
   --ifm-color-success-lightest: #34d39f;
   --ifm-font-family-base: 'Geist', system-ui, -apple-system, sans-serif;
-  --ifm-font-family-monospace: 'Geist Mono', GeistMono, 'Geist-Mono', 'JetBrains Mono', 'Fira Code', 'Fira Mono', 'SF Mono', Monaco, Consolas, 'Liberation Mono', monospace;
+  --ifm-font-family-monospace: 'Geist Mono', 'JetBrains Mono', 'Fira Code', 'Fira Mono', 'SF Mono', Monaco, Consolas, 'Liberation Mono', monospace;
   /* Brand Typography Tokens */
-  --f-ndot: 'NDot55', 'Geist Mono', GeistMono, monospace;
+  --f-ndot: 'NDot55', 'Geist Mono', monospace;
   --f-headline: 'NType82Headline', 'Geist', sans-serif;
   --f-regular: 'NType82', 'Geist', system-ui, sans-serif;
-  --f-mono: 'NType82Mono', 'Geist Mono', GeistMono, 'JetBrains Mono', monospace;
-  --f-lettera: 'LetteraMonoLL', 'Geist Mono', GeistMono, monospace;
+  --f-mono: 'NType82Mono', 'Geist Mono', 'JetBrains Mono', monospace;
+  --f-lettera: 'LetteraMonoLL', 'Geist Mono', monospace;
   --ifm-code-font-size: 90%;
   --ifm-heading-font-weight: 600;
   /* Heading typography scale */
@@ -314,6 +314,8 @@ div[class*="tableWrapper"] table td,
   --screw-rim-highlight: rgba(255, 255, 255, 0.6);
   --screw-slot-color: rgba(0, 0, 0, 0.25);
   --nothing-hover-bg: #E4E4E2;
+  --surface-glass-blur: blur(45px);
+  --text-accent-danger: #D71920;
 }
 
 [data-theme='dark'] {
@@ -354,6 +356,7 @@ div[class*="tableWrapper"] table td,
   --screw-rim-highlight: rgba(255, 255, 255, 0.08);
   --screw-slot-color: rgba(0, 0, 0, 0.6);
   --nothing-hover-bg: #202020;
+  --text-accent-danger: #FF4D52;
 }
 
 /* Navigation bar */
@@ -364,8 +367,8 @@ div[class*="tableWrapper"] table td,
   min-height: 56px;
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.02);
   background-color: rgba(245, 245, 240, 0.92) !important;
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: var(--surface-glass-blur);
+  -webkit-backdrop-filter: var(--surface-glass-blur);
   transition: background-color 0.3s ease, border-color 0.3s ease;
 }
 
@@ -2582,8 +2585,8 @@ details summary:hover::before {
 /* DocSearch dialog entrance and background blur */
 
 .DocSearch-Container {
-  backdrop-filter: blur(8px) !important;
-  -webkit-backdrop-filter: blur(8px) !important;
+  backdrop-filter: var(--surface-glass-blur) !important;
+  -webkit-backdrop-filter: var(--surface-glass-blur) !important;
   background-color: rgba(0, 0, 0, 0.45) !important;
   animation: docsearchFadeIn 0.15s ease-out !important;
   overscroll-behavior: contain;
@@ -2940,6 +2943,12 @@ but disable pointer events so hover doesn't show browser URL status bar */
   transform: translateY(-50%) scale(1);
 }
 
+.table-copy-btn:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(-50%) scale(1);
+}
+
 .table-copy-btn:hover {
   opacity: 1 !important;
   background-color: #1c1c1c !important;
@@ -2953,9 +2962,19 @@ but disable pointer events so hover doesn't show browser URL status bar */
   color: #080808 !important;
 }
 
-.table-copy-btn svg {
+.table-copy-btn::before {
+  content: '';
   width: 10px;
   height: 10px;
+  background-color: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='9' y='9' width='13' height='13' rx='2' ry='2'/%3E%3Cpath d='M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='9' y='9' width='13' height='13' rx='2' ry='2'/%3E%3Cpath d='M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.table-copy-btn.copied::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='20 6 9 17 4 12'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='20 6 9 17 4 12'/%3E%3C/svg%3E");
+  animation: copyCheckSpring 0.25s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .table-copy-btn::after {
@@ -2996,8 +3015,13 @@ but disable pointer events so hover doesn't show browser URL status bar */
   opacity: 1 !important;
 }
 
-.table-copy-btn.copied svg {
-  animation: copyCheckSpring 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+@media (hover: none), (pointer: coarse) {
+  .table-copy-wrapper {
+    margin-right: 0;
+  }
+  .table-copy-btn {
+    display: none;
+  }
 }
 
 @keyframes copyCheckSpring {
@@ -3029,8 +3053,8 @@ but disable pointer events so hover doesn't show browser URL status bar */
   height: 44px !important;
   border-radius: 50% !important;
   background-color: rgba(255, 255, 255, 0.9) !important;
-  backdrop-filter: blur(12px) !important;
-  -webkit-backdrop-filter: blur(12px) !important;
+  backdrop-filter: var(--surface-glass-blur) !important;
+  -webkit-backdrop-filter: var(--surface-glass-blur) !important;
   border: 1px solid rgba(0, 0, 0, 0.1) !important;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.8) !important;
   display: inline-flex !important;
@@ -3144,8 +3168,8 @@ but disable pointer events so hover doesn't show browser URL status bar */
   right: 0;
   bottom: 0;
   background-color: rgba(0, 0, 0, 0.4);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: var(--surface-glass-blur);
+  -webkit-backdrop-filter: var(--surface-glass-blur);
   z-index: 2000;
   display: flex;
   align-items: center;
@@ -3332,7 +3356,7 @@ but disable pointer events so hover doesn't show browser URL status bar */
   .pagination-nav__link--next .pagination-nav__label::after,
   .DocSearch-Container,
   .DocSearch-Modal,
-  .table-copy-btn.copied svg {
+  .table-copy-btn.copied::before {
     animation: none !important;
     transition: none !important;
   }
