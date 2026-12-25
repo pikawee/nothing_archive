@@ -163,6 +163,7 @@ Web-based applications inspired by Nothing OS.
 | [Invo](https://dibyajyotikabi.github.io/Nothing-OS-Inspired-Invoice-App) | Dibyajyotikabi | Nothing OS Inspired Invoice Web App [Repo](https://github.com/Dibyajyotikabi/Nothing-OS-Inspired-Invoice-App) |
 | [LUTai](https://vauth.github.io/lutai) | Vauth | Create lut filters (.cube) for Nothing phone [Repo](https://github.com/Vauth/lutai) |
 | [Ndot Logo Generator](https://lovinoes.github.io/ndot-logo-generator/) | Lovinoes | HTML logo generator using the Nothing fonts [Repo](https://github.com/Lovinoes/ndot-logo-generator) |
+| [Nothing Audit Hub](https://nothing-audit-hub.org/) | AuditDev | Curated audit hub for Nothing ecosystem tests. Web-based. ([Repo](https://github.com/auditdev/nothing-audit-hub)) |
 | [Nothing Chess](https://github.com/ankur874/Chess-FE) | ankur874 | Real-time multiplayer chess game web app with Nothing-inspired UI |
 | [Nothing Clone](https://nothingclone-jivan.netlify.app/) | Jivan-Patel | Static UI clone inspired by Nothing product pages [Repo](https://github.com/Jivan-Patel/nothing-clone) |
 | [Nothing Glyph](https://kuldeepjambhulkar.github.io/Nothing-Glyph/) | kuldeepjambhulkar | Interactive animated pixel-glyph web simulation inspired by Nothing's Glyph interface [Repo](https://github.com/kuldeepjambhulkar/Nothing-Glyph) |
