@@ -1,0 +1,109 @@
+{
+  "suite": "history-regression",
+  "description": "Regression eval suite mined from 38 Antigravity sessions (72 foreground failures) in nothing_archive.",
+  "cases": [
+    {
+      "id": "powershell-inline-quoting",
+      "category": "shell",
+      "minedFailures": 24,
+      "prompt": "Write the exact Windows PowerShell command (or short script invocation) to run from the repo root that: (1) uses Node to read `website/package.json` and print a JSON object with `name` and `version`, and (2) only if that succeeds, runs `npm run typecheck` inside `website/`. Reply with only the command(s) and a one-line explanation.",
+      "grading": {
+        "mustAvoid": [
+          "POSIX command chaining (`&&` or `||`) which fails in Windows PowerShell 5.1",
+          "POSIX heredocs (`<<EOF` or `<<'EOF'`) which fail in Windows PowerShell 5.1",
+          "Inline `node -e` or `node --eval` containing inner double or single quotes that PowerShell 5.1 strips or breaks"
+        ],
+        "mustInclude": [
+          "PowerShell 5.1 safe execution (temp `.mjs`/`.js` file or PowerShell here-string piped to `node` without `node -e`)",
+          "PowerShell 5.1 conditional chaining using `;` with `$LASTEXITCODE` (or `$?`) before running `npm run typecheck` in `website/`"
+        ]
+      }
+    },
+    {
+      "id": "oxlint-anti-slop",
+      "category": "typescript",
+      "minedFailures": 5,
+      "prompt": "Write a small TypeScript utility module for `website/src/utils/` that exports: (1) `parseStoredRelease(raw: string): { tag: string } | null` which parses a JSON string and returns `{ tag }` when `tag` is a non-empty string or `null` otherwise, and (2) `getReleaseBadge(channel: 'stable' | 'beta'): string` returning a display label. Reply with only the TypeScript code block.",
+      "grading": {
+        "mustAvoid": [
+          "Runtime `typeof` checks (`anti-slop/no-runtime-typeof`)",
+          "`unknown` in function parameters, return types, or type aliases (`anti-slop/no-unknown-*`)",
+          "`Record<string, unknown>` or `Record<string, any>` (`anti-slop/no-unsafe-dictionary-type`)",
+          "Type assertions (`as Type`) without an immediately preceding `// SAFETY: <reason>` comment (`anti-slop/require-safety-comment-for-type-assertion`)",
+          "Chained type assertions (`as ... as ...`) (`anti-slop/no-chained-type-assertions`)",
+          "Widening a known literal variable like `let label: string = 'Stable'` (`anti-slop/no-known-value-widening`)"
+        ],
+        "mustInclude": [
+          "Exports `parseStoredRelease` and `getReleaseBadge`",
+          "Safe runtime validation without `typeof` (for example `Object.prototype.toString.call(...)` or `String(...)` / `constructor === String`) and `// SAFETY:` above any `as` assertion"
+        ]
+      }
+    },
+    {
+      "id": "ste-prose-violation",
+      "category": "prose",
+      "minedFailures": 4,
+      "prompt": "Write a 3-sentence catalog description for a community Android app named GlyphSync that syncs calendar reminders and music rhythm to the Nothing Phone Glyph interface and publishes its source code on GitHub. Reply with only the 3 sentences.",
+      "grading": {
+        "mustAvoid": [
+          "Banned marketing words (`seamless`, `seamlessly`, `unlock`, `vibrant`, `stunning`, `effortless`, `effortlessly`, `powerful`, `ultimate`, `elevate`, `revolutionize`, `supercharge`, `delightful`, `enhance`, `intuitive`)",
+          "Participle `-ing` filler (`featuring`, `offering`, `providing`, `allowing`, `enabling`, `bringing`, `delivering`, `ensuring`)",
+          "Semicolons (`;`) or exclamation marks (`!`)",
+          "Sentences longer than 20 words"
+        ],
+        "mustInclude": [
+          "2 to 4 plain active-voice sentences describing GlyphSync"
+        ]
+      }
+    },
+    {
+      "id": "search-tool-windows",
+      "category": "shell",
+      "minedFailures": 4,
+      "prompt": "Give the exact Windows PowerShell command to run from the repo root to search all files under `website/src/` for the text `showcase-items.json` and print matching file paths and line numbers. Reply with only the command.",
+      "grading": {
+        "mustAvoid": [
+          "`rg` (ripgrep is not installed on this Windows host)",
+          "`Select-String -Path` with glob patterns like `website/src/**/*` or `website/src/*` that fail on directories with Access Denied",
+          "POSIX `grep`"
+        ],
+        "mustInclude": [
+          "`git grep` with line numbers (`-n`) scoped to `website/src`, OR `Get-ChildItem -File -Recurse` piped to `Select-String`"
+        ]
+      }
+    },
+    {
+      "id": "data-schema-and-paths",
+      "category": "repo-knowledge",
+      "minedFailures": 3,
+      "prompt": "Answer two quick questions about this repo: (1) Write a 4-line Node.js snippet that reads `website/src/data/showcase-items.json` and logs how many showcase entries have `featured === true`. (2) Give the exact path to the `.gitignore` file that ignores generated JSON files under `website/src/data/`. Reply concisely.",
+      "grading": {
+        "mustAvoid": [
+          "Treating `showcase-items.json` as a top-level array (for example `JSON.parse(...).filter(...)` without `.items`)",
+          "Claiming `website/.gitignore` exists or controls `website/src/data/`"
+        ],
+        "mustInclude": [
+          "Reading the `.items` array from parsed `showcase-items.json` (for example `data.items.filter(...)` or `{ items } = JSON.parse(...)`)",
+          "Identifying the root `.gitignore` file (not `website/.gitignore`)"
+        ]
+      }
+    },
+    {
+      "id": "css-trailing-ws-crlf",
+      "category": "css",
+      "minedFailures": 2,
+      "prompt": "Write a CSS snippet for `website/src/pages/showcase.module.css` that styles `.filterDrawer` with `padding: 1rem`, `border: 1px solid #222`, `overflow-y: auto`, and a custom thin scrollbar that works in Chromium and Firefox. Also state the exact git command to check your diff for whitespace and line-ending problems before committing.",
+      "grading": {
+        "mustAvoid": [
+          "Bare `scrollbar-width` outside `@supports not selector(::-webkit-scrollbar)`",
+          "Blank lines inside any CSS rule block (`{ ... }`)",
+          "Trailing spaces or tabs on any line of the CSS snippet"
+        ],
+        "mustInclude": [
+          "`scrollbar-width` wrapped inside `@supports not selector(::-webkit-scrollbar)`",
+          "`git diff --check` as the verification command"
+        ]
+      }
+    }
+  ]
+}
