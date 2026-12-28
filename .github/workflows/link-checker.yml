@@ -40,6 +40,14 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Restore Lychee cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .lycheecache
+          key: lychee-cache-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            lychee-cache-${{ runner.os }}-
+
       - name: Check links with Lychee
         id: lychee
         uses: lycheeverse/lychee-action@v2
@@ -51,7 +59,14 @@ jobs:
           checkbox: false
           jobSummary: false
           output: ${{ runner.temp }}/lychee/out.json
-          args: --config .github/lychee.toml --root-dir "${{ github.workspace }}/website" './**/*.md' './website/src/**/*.{ts,tsx,js,jsx}' './website/docusaurus.config.ts'
+          args: --config .github/lychee.toml --root-dir "${{ github.workspace }}/website" './**/*.md' './website/src/**/*.{ts,tsx,js,jsx}' './website/docusaurus.config.ts' --cache --max-cache-age 7d
+
+      - name: Save Lychee cache
+        if: always() && hashFiles('.lycheecache') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .lycheecache
+          key: lychee-cache-${{ runner.os }}-${{ github.run_id }}
 
       - name: Fix dead links
         id: fix
