@@ -9,12 +9,72 @@ const MAX_IMAGE_ENTRIES = 150;
 const NETWORK_TIMEOUT_MS = 3500;
 const NETWORK_BG_ABORT_MS = 10000;
 
+function isCacheableResponse(response) {
+  return Boolean(
+    response &&
+      response.ok &&
+      response.status === 200 &&
+      response.type !== 'opaque' &&
+      response.type !== 'opaqueredirect'
+  );
+}
+
+async function openCacheSafe(cacheName) {
+  try {
+    return await caches.open(cacheName);
+  } catch {
+    return null;
+  }
+}
+
+async function matchCacheSafe(cache, request, options) {
+  if (!cache) return undefined;
+  try {
+    return await cache.match(request, options);
+  } catch {
+    return undefined;
+  }
+}
+
+async function matchAnyCacheSafe(request) {
+  try {
+    const exact = await caches.match(request);
+    if (exact) return exact;
+    const url = new URL(request.url);
+    if (!url.search) {
+      return await caches.match(request, { ignoreSearch: true });
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
 async function trimCache(cacheName, maxEntries) {
-  const cache = await caches.open(cacheName);
-  const keys = await cache.keys();
-  if (keys.length <= maxEntries) return;
-  const excess = keys.length - maxEntries;
-  await Promise.all(keys.slice(0, excess).map((key) => cache.delete(key)));
+  try {
+    const cache = await caches.open(cacheName);
+    const keys = await cache.keys();
+    if (keys.length <= maxEntries) return;
+    const excess = keys.length - maxEntries;
+    await Promise.all(keys.slice(0, excess).map((key) => cache.delete(key)));
+  } catch {
+    // Ignore storage quota or deletion errors during background trim.
+  }
+}
+
+function cachePutSafe(event, cache, request, response, cacheName, maxEntries) {
+  if (!cache || !isCacheableResponse(response)) return;
+  let clone;
+  try {
+    clone = response.clone();
+  } catch {
+    return;
+  }
+  const writeTask = cache
+    .put(request, clone)
+    .then(() => trimCache(cacheName, maxEntries))
+    .catch(() => {});
+  event.waitUntil(writeTask);
 }
 
 function addPrecachedUrl(urls, rawUrl, scopeUrl) {
@@ -62,25 +122,40 @@ async function loadPrecachedUrls(scopeUrl, precachedUrls) {
 }
 
 async function matchPrecache(request, precachedUrls, scopeUrl) {
-  const keys = await caches.keys();
-  const precacheNames = keys.filter((key) => key.startsWith(PRECACHE_PREFIX));
-  for (const name of precacheNames) {
-    const cache = await caches.open(name);
-    const direct = await cache.match(request, { ignoreSearch: true });
-    if (direct) {
-      addPrecachedUrl(precachedUrls, request.url, scopeUrl);
-      return direct;
-    }
-    if (request.mode === 'navigate') {
-      const url = new URL(request.url);
-      const dirPath = url.pathname.endsWith('/') ? url.pathname : `${url.pathname}/`;
-      const indexUrl = `${url.origin}${dirPath}index.html`;
-      const indexMatch = await cache.match(indexUrl, { ignoreSearch: true });
-      if (indexMatch) {
-        addPrecachedUrl(precachedUrls, indexUrl, scopeUrl);
-        return indexMatch;
+  try {
+    const keys = await caches.keys();
+    const precacheNames = keys.filter((key) => key.startsWith(PRECACHE_PREFIX));
+    if (precacheNames.length === 0) return undefined;
+
+    const url = new URL(request.url);
+    const hasSearch = Boolean(url.search);
+
+    for (const name of precacheNames) {
+      const cache = await caches.open(name);
+      const exact = await cache.match(request);
+      if (exact) {
+        addPrecachedUrl(precachedUrls, request.url, scopeUrl);
+        return exact;
+      }
+      if (!hasSearch) {
+        const revisioned = await cache.match(request, { ignoreSearch: true });
+        if (revisioned) {
+          addPrecachedUrl(precachedUrls, request.url, scopeUrl);
+          return revisioned;
+        }
+        if (request.mode === 'navigate') {
+          const dirPath = url.pathname.endsWith('/') ? url.pathname : `${url.pathname}/`;
+          const indexUrl = `${url.origin}${dirPath}index.html`;
+          const indexMatch = await cache.match(indexUrl, { ignoreSearch: true });
+          if (indexMatch) {
+            addPrecachedUrl(precachedUrls, indexUrl, scopeUrl);
+            return indexMatch;
+          }
+        }
       }
     }
+  } catch {
+    return undefined;
   }
   return undefined;
 }
@@ -89,26 +164,22 @@ async function networkFirst(event, request, cacheName, maxEntries, precachedUrls
   const precached = await matchPrecache(request, precachedUrls, scopeUrl);
   if (precached) return precached;
 
-  const cache = await caches.open(cacheName);
-  const cached = await cache.match(request);
+  const cache = await openCacheSafe(cacheName);
+  const cached = await matchCacheSafe(cache, request);
 
   if (!cached) {
     try {
       const response = await fetch(request);
-      if (response.ok) {
-        event.waitUntil(
-          cache.put(request, response.clone()).then(() => trimCache(cacheName, maxEntries))
-        );
-      }
+      cachePutSafe(event, cache, request, response, cacheName, maxEntries);
       return response;
     } catch {
-      const fallback = await caches.match(request, { ignoreSearch: true });
+      const fallback = await matchAnyCacheSafe(request);
       if (fallback) return fallback;
       return Response.error();
     }
   }
 
-  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const controller = globalThis.AbortController !== undefined ? new AbortController() : null;
   let bgAbortId = null;
   if (controller) {
     bgAbortId = setTimeout(() => controller.abort(), NETWORK_BG_ABORT_MS);
@@ -117,12 +188,7 @@ async function networkFirst(event, request, cacheName, maxEntries, precachedUrls
   const networkPromise = fetch(request, controller ? { signal: controller.signal } : undefined)
     .then((response) => {
       if (bgAbortId !== null) clearTimeout(bgAbortId);
-      if (response.ok) {
-        const writeTask = cache
-          .put(request, response.clone())
-          .then(() => trimCache(cacheName, maxEntries));
-        event.waitUntil(writeTask);
-      }
+      cachePutSafe(event, cache, request, response, cacheName, maxEntries);
       return response;
     })
     .catch(() => {
@@ -135,14 +201,18 @@ async function networkFirst(event, request, cacheName, maxEntries, precachedUrls
     timeoutId = setTimeout(() => resolve(null), NETWORK_TIMEOUT_MS);
   });
 
-  const networkResponse = await Promise.race([networkPromise, timeoutPromise]);
-  if (timeoutId !== null) clearTimeout(timeoutId);
+  let networkResponse;
+  try {
+    networkResponse = await Promise.race([networkPromise, timeoutPromise]);
+  } finally {
+    if (timeoutId !== null) clearTimeout(timeoutId);
+  }
 
   if (networkResponse) {
     return networkResponse;
   }
 
-  event.waitUntil(networkPromise);
+  event.waitUntil(networkPromise.catch(() => {}));
   return cached;
 }
 
@@ -150,21 +220,16 @@ async function cacheFirst(event, request, cacheName, maxEntries, precachedUrls, 
   const precached = await matchPrecache(request, precachedUrls, scopeUrl);
   if (precached) return precached;
 
-  const cache = await caches.open(cacheName);
-  const cached = await cache.match(request);
+  const cache = await openCacheSafe(cacheName);
+  const cached = await matchCacheSafe(cache, request);
   if (cached) return cached;
 
   try {
     const response = await fetch(request);
-    if (response.ok) {
-      const writeTask = cache
-        .put(request, response.clone())
-        .then(() => trimCache(cacheName, maxEntries));
-      event.waitUntil(writeTask);
-    }
+    cachePutSafe(event, cache, request, response, cacheName, maxEntries);
     return response;
   } catch {
-    const fallback = await caches.match(request, { ignoreSearch: true });
+    const fallback = await matchAnyCacheSafe(request);
     if (fallback) return fallback;
     return Response.error();
   }
@@ -174,22 +239,17 @@ async function staleWhileRevalidate(event, request, cacheName, maxEntries, preca
   const precached = await matchPrecache(request, precachedUrls, scopeUrl);
   if (precached) return precached;
 
-  const cache = await caches.open(cacheName);
-  const cached = await cache.match(request);
+  const cache = await openCacheSafe(cacheName);
+  const cached = await matchCacheSafe(cache, request);
   const networkPromise = fetch(request)
     .then((response) => {
-      if (response.ok) {
-        const writeTask = cache
-          .put(request, response.clone())
-          .then(() => trimCache(cacheName, maxEntries));
-        event.waitUntil(writeTask);
-      }
+      cachePutSafe(event, cache, request, response, cacheName, maxEntries);
       return response;
     })
-    .catch(async () => cached || (await caches.match(request, { ignoreSearch: true })) || Response.error());
+    .catch(async () => cached || (await matchAnyCacheSafe(request)) || Response.error());
 
   if (cached) {
-    event.waitUntil(networkPromise);
+    event.waitUntil(networkPromise.catch(() => {}));
     return cached;
   }
   return networkPromise;
@@ -202,13 +262,16 @@ export default function swCustom(params) {
   const precachedUrls = buildPrecachedUrlSet(scopeUrl.href);
 
   self.addEventListener('activate', (event) => {
-    const cleanupTask = caches.keys().then((keys) =>
-      Promise.all(
-        keys
-          .filter((key) => key.startsWith('na-runtime-') && !activeCaches.has(key))
-          .map((key) => caches.delete(key))
+    const cleanupTask = caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((key) => key.startsWith('na-runtime-') && !activeCaches.has(key))
+            .map((key) => caches.delete(key))
+        )
       )
-    );
+      .catch(() => {});
     const hydrateTask =
       params && params.offlineMode
         ? loadPrecachedUrls(scopeUrl.href, precachedUrls).catch(() => {})
@@ -228,11 +291,12 @@ export default function swCustom(params) {
     if (url.origin !== self.location.origin) return;
     if (url.pathname === `${scopePath}sw.js` || url.pathname === `${scopePath}manifest.json`) return;
 
-    // Defer precached URLs to plugin-pwa's fetch listener to avoid double event.respondWith().
-    const normalized = new URL(url.href);
-    normalized.search = '';
-    normalized.hash = '';
-    if (precachedUrls.has(normalized.href)) return;
+    // Defer precached URLs without query strings to plugin-pwa's fetch listener to avoid double event.respondWith().
+    if (!url.search) {
+      const normalized = new URL(url.href);
+      normalized.hash = '';
+      if (precachedUrls.has(normalized.href)) return;
+    }
 
     if (request.mode === 'navigate') {
       event.respondWith(
