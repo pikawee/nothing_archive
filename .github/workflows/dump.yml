@@ -47,7 +47,7 @@ jobs:
     runs-on: >-
       ${{
         inputs.runner_type == 'self-hosted'
-        && fromJSON('["self-hosted", "Linux"]')
+        && fromJSON('["self-hosted", "Linux", "X64"]')
         || 'ubuntu-latest'
       }}
 
@@ -72,6 +72,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
+          clean: false
 
       - name: Setup environment
         if: inputs.runner_type == 'github'
